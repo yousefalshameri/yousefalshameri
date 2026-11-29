@@ -1,0 +1,21 @@
+{
+  "event": "message_created",
+  "id": 105,
+  "content": "كم سعر عطر العود الملكي؟",
+  "content_type": "text",
+  "message_type": "incoming",
+  "private": false,
+  "created_at": "2026-11-29T10:00:00.000Z",
+  "source_id": null,
+  "sender": { "id": 7, "name": "عميل تجريبي", "phone_number": "+96550000000" },
+  "inbox": { "id": 3, "name": "WhatsApp" },
+  "account": { "id": 1, "name": "محل تجريبي" },
+  "conversation": {
+    "id": 42,
+    "inbox_id": 3,
+    "status": "pending",
+    "channel": "Channel::Whatsapp",
+    "can_reply": true,
+    "unread_count": 1
+  }
+}
