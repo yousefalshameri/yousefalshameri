@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildSystemPrompt, toClaudeMessages } from "@/lib/ai";
+import { buildSystemPrompt, toClaudeMessages } from "@/lib/bot";
 import type { ChatwootMessage } from "@/lib/chatwoot";
-import { loadKnowledge } from "@/lib/knowledge";
+import { loadClient } from "@/lib/clients";
 
 let id = 0;
 const msg = (message_type: number, content: string | null, extra: Partial<ChatwootMessage> = {}) =>
@@ -41,7 +41,7 @@ describe("toClaudeMessages", () => {
 
 describe("buildSystemPrompt", () => {
   it("يحط معلومات المحل كلها بالبرومبت", async () => {
-    const kb = (await loadKnowledge(1))!;
+    const kb = (await loadClient(1))!;
     const prompt = buildSystemPrompt(kb);
     expect(prompt).toContain(kb.shop_name);
     expect(prompt).toContain(kb.working_hours);

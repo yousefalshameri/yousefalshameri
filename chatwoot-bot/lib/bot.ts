@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { MESSAGE_TYPE, type ChatwootMessage } from "./chatwoot";
-import type { Knowledge } from "./knowledge";
+import type { ClientConfig } from "./clients";
 
 const DEFAULT_MODEL = "claude-opus-5-5";
 
@@ -11,12 +11,18 @@ const DecisionSchema = z.object({
     .enum(["reply", "handoff"])
     .describe("reply إذا الجواب موجود بمعلومات المحل، handoff إذا لازم موظف."),
   message: z.string().describe("نص الرد للعميل. يكون فاضي إذا action = handoff."),
-  reason: z.string().describe("سبب القرار بجملة قصيرة، للسجلات الداخلية بس."),
 });
 
 export type BotDecision =
   | { action: "reply"; message: string }
-  | { action: "handoff"; reason: string };
+  | { action: "handoff"; reason: HandoffReason };
+
+/** رموز ثابتة للسجلات (بدون أي نص من العميل أو الموديل). */
+export type HandoffReason =
+  | "model_handoff"
+  | "model_refusal"
+  | "unparseable_output"
+  | "no_customer_message";
 
 let client: Anthropic | undefined;
 function getClient(): Anthropic {
@@ -24,7 +30,7 @@ function getClient(): Anthropic {
   return (client ??= new Anthropic());
 }
 
-export function buildSystemPrompt(kb: Knowledge): string {
+export function buildSystemPrompt(kb: ClientConfig): string {
   const prices = kb.prices
     .map((p) => `- ${p.item}: ${p.price}${p.note ? ` (${p.note})` : ""}`)
     .join("\n");
@@ -40,7 +46,7 @@ ${prices || "- (ما في قائمة أسعار)"}
 ${instructions ? `\nتعليمات صاحب المحل:\n${instructions}` : ""}
 </معلومات_المحل>
 
-أسلوب الرد: عربي بلهجة خليجية، مختصر وودود مثل رسايل الواتساب (جملة لجملتين بالغالب)، بدون عناوين أو تنسيق markdown.
+أسلوب الرد: عربي بلهجة خليجية، مختصر وودود مثل رسايل الواتساب (جملة لجملتين بالغالب)، بدون عناوين أو تنسيق markdown، وبدون إيموجي زايد (واحد بالكثير إذا له داعي).
 
 مصدرك الوحيد هو معلومات المحل اللي فوق. العملاء يعتمدون على كلامك بالأسعار والمواعيد، فأي معلومة مو مكتوبة فوق (سعر، منتج، عرض، موعد، سياسة) لا تخمنها ولا تألفها.
 
@@ -74,11 +80,11 @@ export function toClaudeMessages(history: ChatwootMessage[]): Anthropic.MessageP
 }
 
 export async function generateReply(
-  kb: Knowledge,
+  kb: ClientConfig,
   history: ChatwootMessage[],
 ): Promise<BotDecision> {
   const messages = toClaudeMessages(history);
-  if (!messages) return { action: "handoff", reason: "no customer message to answer" };
+  if (!messages) return { action: "handoff", reason: "no_customer_message" };
 
   const response = await getClient().beta.messages.parse({
     model: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
@@ -96,14 +102,14 @@ export async function generateReply(
   });
 
   if (response.stop_reason === "refusal") {
-    return { action: "handoff", reason: `model refusal (${response.stop_details?.category ?? "unknown"})` };
+    return { action: "handoff", reason: "model_refusal" };
   }
   const decision = response.parsed_output;
   if (!decision) {
-    return { action: "handoff", reason: `unparseable output (stop_reason=${response.stop_reason})` };
+    return { action: "handoff", reason: "unparseable_output" };
   }
   if (decision.action === "reply" && decision.message.trim()) {
     return { action: "reply", message: decision.message.trim() };
   }
-  return { action: "handoff", reason: decision.reason || "model requested handoff" };
+  return { action: "handoff", reason: "model_handoff" };
 }

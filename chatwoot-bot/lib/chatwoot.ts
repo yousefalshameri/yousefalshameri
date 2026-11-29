@@ -52,8 +52,8 @@ async function request<T>(
     },
   );
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new ChatwootError(res.status, `Chatwoot ${path} → ${res.status} ${text.slice(0, 200)}`);
+    // بدون جسم الرد: ممكن يحتوي محتوى رسائل
+    throw new ChatwootError(res.status, `Chatwoot ${path} → ${res.status}`);
   }
   return (await res.json()) as T;
 }

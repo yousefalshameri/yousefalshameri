@@ -10,7 +10,7 @@ vi.mock("next/server", async (importOriginal) => ({
 }));
 
 const generateReply = vi.fn();
-vi.mock("@/lib/ai", () => ({ generateReply: (...a: unknown[]) => generateReply(...a) }));
+vi.mock("@/lib/bot", () => ({ generateReply: (...a: unknown[]) => generateReply(...a) }));
 
 import { POST } from "@/app/api/chatwoot/route";
 
@@ -38,10 +38,11 @@ function calls() {
   }));
 }
 
-async function post(payload: unknown, query = "") {
+async function post(payload: unknown, query = "?secret=s3cret", headers: Record<string, string> = {}) {
   const res = await POST(
     new NextRequest(`http://localhost/api/chatwoot${query}`, {
       method: "POST",
+      headers,
       body: typeof payload === "string" ? payload : JSON.stringify(payload),
     }),
   );
@@ -57,7 +58,7 @@ const withConv = (c: Partial<Payload["conversation"]>): Payload => ({
 beforeEach(() => {
   vi.stubEnv("CHATWOOT_URL", "https://chat.example.com");
   vi.stubEnv("CHATWOOT_BOT_TOKEN", "bot-token");
-  vi.stubEnv("CHATWOOT_WEBHOOK_SECRET", "");
+  vi.stubEnv("WEBHOOK_SECRET", "s3cret");
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "info").mockImplementation(() => {});
@@ -92,14 +93,24 @@ describe("POST /api/chatwoot — الفلترة", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("يتحقق من السر إذا CHATWOOT_WEBHOOK_SECRET محطوط", async () => {
-    vi.stubEnv("CHATWOOT_WEBHOOK_SECRET", "s3cret");
+  it("يرفض بدون السر الصحيح، ويقبله من الرابط أو الترويسة", async () => {
     generateReply.mockResolvedValue({ action: "reply", message: "هلا" });
 
-    expect((await post(fixture)).status).toBe(401);
+    expect((await post(fixture, "")).status).toBe(401);
     expect((await post(fixture, "?secret=wrong!")).status).toBe(401);
+    expect((await post(fixture, "", { "x-webhook-secret": "nope" })).status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect((await post(fixture, "?secret=s3cret")).status).toBe(200);
+    expect(generateReply).not.toHaveBeenCalled();
+
+    expect((await post(fixture, "?secret=s3cret")).body.status).toBe("accepted");
+    expect((await post(fixture, "", { "x-webhook-secret": "s3cret" })).body.status).toBe("accepted");
+  });
+
+  it("يرفض كل شي إذا WEBHOOK_SECRET مو محطوط", async () => {
+    vi.stubEnv("WEBHOOK_SECRET", "");
+    expect((await post(fixture, "")).status).toBe(401);
+    expect((await post(fixture, "?secret=")).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -160,7 +171,7 @@ describe("POST /api/chatwoot — التحويل لموظف", () => {
   const KB_HANDOFF = "لحظات من فضلك، بحولك على أحد الموظفين وبيرد عليك بأقرب وقت 🙏";
 
   it("إذا Claude قرر handoff: يرسل رسالة التحويل ويفتح المحادثة", async () => {
-    generateReply.mockResolvedValue({ action: "handoff", reason: "customer asked for a human" });
+    generateReply.mockResolvedValue({ action: "handoff", reason: "model_handoff" });
 
     await post({ ...fixture, content: "ابي اكلم موظف" });
 
@@ -176,6 +187,22 @@ describe("POST /api/chatwoot — التحويل لموظف", () => {
     expect(calls().slice(1)).toEqual(handoffCalls(KB_HANDOFF));
   });
 
+  it("ما يسجل محتوى رسائل العميل في السجلات", async () => {
+    const SECRET_TEXT = "رقمي 55512345 وعنواني الجهراء";
+    fakeChatwoot([{ id: 105, content: SECRET_TEXT, message_type: 0, private: false, created_at: 1 }]);
+    generateReply.mockRejectedValue(new Error(`failed on: ${SECRET_TEXT}`));
+
+    await post({ ...fixture, content: SECRET_TEXT });
+
+    const logged = [console.error, console.info]
+      .flatMap((fn) => vi.mocked(fn).mock.calls)
+      .map((args) => args.map(String).join(" "))
+      .join("\n");
+    expect(logged).toContain("conversation=42");
+    expect(logged).not.toContain("55512345");
+    expect(logged).not.toContain("الجهراء");
+  });
+
   it("إذا الحساب ما له ملف معلومات: يحول مباشرة بدون ما ينادي Claude", async () => {
     await post({ ...fixture, account: { id: 999, name: "x" } });
 
@@ -187,7 +214,7 @@ describe("POST /api/chatwoot — التحويل لموظف", () => {
   });
 
   it("يفتح المحادثة حتى لو رسالة التحويل فشلت", async () => {
-    generateReply.mockResolvedValue({ action: "handoff", reason: "x" });
+    generateReply.mockResolvedValue({ action: "handoff", reason: "model_handoff" });
     fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
       if (init.method === "GET") return Response.json({ payload: history });
       if (url.endsWith("/messages")) return new Response("boom", { status: 500 });
